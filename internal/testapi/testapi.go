@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -23,7 +25,9 @@ const (
 	// OwnedPrivateID is a private torrent this account added: it answers
 	// like SintelID, with "private":true on the resource.
 	OwnedPrivateID = "0123456789abcdef0123456789abcdef01234568"
-	ValidKey       = "99999999-8888-7777-6666-555555555555"
+	// ClipID is a link (the link class prefix) the library lists as a clip.
+	ClipID   = "a71016d624820000000000000000000000000001"
+	ValidKey = "99999999-8888-7777-6666-555555555555"
 	// FileBytes is the /dl payload. Newline-terminated lines so testscript
 	// txtar files (which always end with a newline) can hold exact prefixes
 	// of it for resume tests.
@@ -35,12 +39,20 @@ type Server struct {
 	// ConfirmAfter is how many device/token polls answer pending before the
 	// key is delivered.
 	ConfirmAfter int
+	// Legacy is a web-ui that predates library sections and collections:
+	// library items carry no source, media or collections, type takes only
+	// all, movies or series, collection= is ignored and /collections does
+	// not exist.
+	Legacy bool
 
-	mu      sync.Mutex
-	polls   int
-	library map[string]bool
-	pledged map[string]int // resource -> status polls served
+	mu          sync.Mutex
+	polls       int
+	library     map[string]bool
+	pledged     map[string]int // resource -> status polls served
+	collections []*collection
 }
+
+var hexIDRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func New(mode string) *Server {
 	return &Server{Mode: mode, ConfirmAfter: 1, library: map[string]bool{}, pledged: map[string]int{}}
@@ -104,6 +116,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.download(w, r)
 	case s.Mode == "webui" && strings.HasPrefix(p, "/library"):
 		s.libraryHandler(w, r)
+	case s.Mode == "webui" && (p == "/collections" || strings.HasPrefix(p, "/collections/")):
+		if s.Legacy {
+			http.NotFound(w, r) // no route: gin's own plain-text 404
+			return
+		}
+		s.collectionsHandler(w, r)
 	case s.Mode == "webui" && strings.HasPrefix(p, "/vault"):
 		s.vault(w, r)
 	case s.Mode == "webui" && p == "/profile":
@@ -231,47 +249,282 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// libEntry is a resource the fake store knows, for the library: what the
+// server says of it once it is in the library.
+type libEntry struct{ id, name, source, media string }
+
+// catalog is every resource POST /library accepts, in listing order.
+var catalog = []libEntry{
+	{SintelID, "Sintel", "torrent", "movie"},
+	{ClipID, "clip.mp4", "link", "clip"},
+}
+
+// collection is one of the account's collections; items are resource ids in
+// the order they were put in.
+type collection struct {
+	ID, Name string
+	Items    []string
+}
+
+func (s *Server) entry(id string) (libEntry, bool) {
+	for _, e := range catalog {
+		if e.id == id {
+			return e, true
+		}
+	}
+	return libEntry{}, false
+}
+
+// item is a library entry on the wire; a Legacy server knows no source,
+// media or collections.
+func (s *Server) item(e libEntry) map[string]any {
+	it := map[string]any{"resource_id": e.id, "name": e.name,
+		"size": 734003200, "files_count": 2, "added_at": "2026-01-02T15:04:05Z"}
+	if !s.Legacy {
+		in := []string{}
+		for _, c := range s.sortedCollections() {
+			if slices.Contains(c.Items, e.id) {
+				in = append(in, c.ID)
+			}
+		}
+		it["source"], it["media"], it["collections"] = e.source, e.media, in
+	}
+	return it
+}
+
+// typeMatches is the server's type filter: source for all, torrents,
+// uploads, links; media for movies, series, clips, other.
+func typeMatches(typ string, e libEntry) (match, known bool) {
+	switch typ {
+	case "all":
+		return true, true
+	case "torrents", "uploads", "links":
+		return e.source+"s" == typ, true
+	case "movies", "series", "clips", "other":
+		section := map[string]string{"movie": "movies", "series": "series", "clip": "clips"}[e.media]
+		if section == "" {
+			section = "other" // an unknown media is other
+		}
+		return section == typ, true
+	}
+	return false, false
+}
+
 func (s *Server) libraryHandler(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	item := map[string]any{"resource_id": SintelID, "name": "Sintel",
-		"size": 734003200, "files_count": 2, "added_at": "2026-01-02T15:04:05Z"}
+	if r.Method == "GET" && r.URL.Path == "/library" {
+		s.libraryList(w, r)
+		return
+	}
+	if r.Method == "POST" && r.URL.Path == "/library" {
+		var req struct {
+			ResourceID string `json:"resource_id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		e, ok := s.entry(req.ResourceID)
+		switch {
+		case !ok:
+			s.fail(w, 404, "not_found", "resource not found")
+		case s.library[e.id]:
+			_ = json.NewEncoder(w).Encode(s.item(e)) // 200: idempotent re-add
+		default:
+			s.library[e.id] = true
+			w.WriteHeader(201)
+			_ = json.NewEncoder(w).Encode(s.item(e))
+		}
+		return
+	}
+	e, ok := s.entry(strings.TrimPrefix(r.URL.Path, "/library/"))
 	switch {
-	case r.Method == "GET" && r.URL.Path == "/library":
-		items := []any{}
-		if s.library[SintelID] {
-			items = append(items, item)
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"items": items, "items_count": len(items),
-			"limit": 100, "offset": 0, "type": "all", "sort": "recent"})
-	case r.Method == "POST" && r.URL.Path == "/library":
-		if s.library[SintelID] {
-			_ = json.NewEncoder(w).Encode(item) // 200: idempotent re-add
-			return
-		}
-		s.library[SintelID] = true
-		w.WriteHeader(201)
-		_ = json.NewEncoder(w).Encode(item)
-	case r.Method == "DELETE" && r.URL.Path == "/library/"+SintelID:
-		if !s.library[SintelID] {
+	case !ok:
+		s.fail(w, 404, "not_found", "resource not found")
+	case r.Method == "DELETE":
+		if !s.library[e.id] {
 			s.fail(w, 404, "not_found", "not in library")
 			return
 		}
-		delete(s.library, SintelID)
+		delete(s.library, e.id)
+		// the server's FK cascades: out of the library, out of every collection
+		for _, c := range s.collections {
+			c.Items = slices.DeleteFunc(c.Items, func(id string) bool { return id == e.id })
+		}
 		w.WriteHeader(204)
-	case r.Method == "PATCH" && r.URL.Path == "/library/"+SintelID:
+	case r.Method == "PATCH":
 		var req struct {
 			Name string `json:"name"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		item := s.item(e)
 		item["name"] = req.Name
 		_ = json.NewEncoder(w).Encode(item)
-	case r.Method == "GET" && r.URL.Path == "/library/"+SintelID:
-		if !s.library[SintelID] {
+	case r.Method == "GET":
+		if !s.library[e.id] {
 			s.fail(w, 404, "not_found", "not in library")
 			return
 		}
-		_ = json.NewEncoder(w).Encode(item)
+		_ = json.NewEncoder(w).Encode(s.item(e))
+	default:
+		s.fail(w, 404, "not_found", "resource not found")
+	}
+}
+
+// libraryList is GET /library with type and collection; a Legacy server
+// takes only the three old types and ignores collection.
+func (s *Server) libraryList(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	typ := q.Get("type")
+	if typ == "" {
+		typ = "all"
+	}
+	_, known := typeMatches(typ, libEntry{})
+	if s.Legacy && typ != "all" && typ != "movies" && typ != "series" {
+		known = false
+	}
+	if !known {
+		s.fail(w, 400, "bad_request", "type must be all, torrents, uploads, links, movies, series, clips or other")
+		return
+	}
+	resp := map[string]any{"limit": 100, "offset": 0, "type": typ, "sort": "recent"}
+	var in *collection
+	if colID, filtered := q["collection"]; filtered && !s.Legacy {
+		if in = s.collection(colID[0]); in == nil {
+			s.fail(w, 404, "not_found", "no such collection")
+			return
+		}
+		resp["collection"] = in.ID
+	}
+	items := []any{}
+	for _, e := range catalog {
+		if match, _ := typeMatches(typ, e); match && s.library[e.id] && (in == nil || slices.Contains(in.Items, e.id)) {
+			items = append(items, s.item(e))
+		}
+	}
+	resp["items"], resp["items_count"] = items, len(items)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) collection(id string) *collection {
+	for _, c := range s.collections {
+		if c.ID == id {
+			return c
+		}
+	}
+	return nil
+}
+
+// sortedCollections is the account's collections by name regardless of
+// case, as the server lists them.
+func (s *Server) sortedCollections() []*collection {
+	out := slices.Clone(s.collections)
+	slices.SortFunc(out, func(a, b *collection) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	return out
+}
+
+func (s *Server) writeCollection(w http.ResponseWriter, status int, c *collection) {
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"id": c.ID, "name": c.Name,
+		"items_count": len(c.Items), "created_at": "2026-12-12T10:00:00Z"})
+}
+
+// collectionsHandler is the collections surface with the real server's
+// answers: POST is idempotent by name in any case (201 new, 200 existing,
+// unchanged); items need to be in the library and come 1–1000 at a time;
+// taking out an item that is not in the collection is a 404.
+func (s *Server) collectionsHandler(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/collections"), "/")
+	var body struct {
+		Name        string   `json:"name"`
+		ResourceIDs []string `json:"resource_ids"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	name := strings.TrimSpace(body.Name)
+	if len(parts) == 1 { // /collections
+		switch r.Method {
+		case "GET":
+			items := []any{}
+			for _, c := range s.sortedCollections() {
+				items = append(items, map[string]any{"id": c.ID, "name": c.Name,
+					"items_count": len(c.Items), "created_at": "2026-12-12T10:00:00Z"})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items, "items_count": len(items)})
+		case "POST":
+			if name == "" {
+				s.fail(w, 400, "bad_request", "collection name is empty")
+				return
+			}
+			for _, c := range s.collections {
+				if strings.EqualFold(c.Name, name) {
+					s.writeCollection(w, 200, c)
+					return
+				}
+			}
+			c := &collection{ID: fmt.Sprintf("00000000-0000-4000-8000-%012d", len(s.collections)+1), Name: name}
+			s.collections = append(s.collections, c)
+			s.writeCollection(w, 201, c)
+		default:
+			s.fail(w, 404, "not_found", "resource not found")
+		}
+		return
+	}
+	c := s.collection(parts[1])
+	if c == nil {
+		s.fail(w, 404, "not_found", "no such collection")
+		return
+	}
+	switch {
+	case len(parts) == 2 && r.Method == "PATCH":
+		if name == "" {
+			s.fail(w, 400, "bad_request", "collection name is empty")
+			return
+		}
+		for _, o := range s.collections {
+			if o != c && strings.EqualFold(o.Name, name) {
+				s.fail(w, 409, "conflict", "another collection has this name")
+				return
+			}
+		}
+		c.Name = name
+		s.writeCollection(w, 200, c)
+	case len(parts) == 2 && r.Method == "DELETE":
+		s.collections = slices.DeleteFunc(s.collections, func(o *collection) bool { return o == c })
+		w.WriteHeader(204)
+	case len(parts) == 3 && parts[2] == "items" && r.Method == "POST":
+		if n := len(body.ResourceIDs); n == 0 || n > 1000 {
+			s.fail(w, 400, "bad_request", "resource_ids must hold 1 to 1000 ids")
+			return
+		}
+		// every id is checked before any goes in: a 400 changes nothing
+		for i, id := range body.ResourceIDs {
+			if !hexIDRe.MatchString(strings.ToLower(id)) {
+				s.fail(w, 400, "bad_request", fmt.Sprintf("resource_ids[%d] is not a resource id", i))
+				return
+			}
+		}
+		added, notIn := 0, []string{}
+		for _, id := range body.ResourceIDs {
+			id = strings.ToLower(id)
+			switch {
+			case !s.library[id]:
+				if !slices.Contains(notIn, id) {
+					notIn = append(notIn, id)
+				}
+			case !slices.Contains(c.Items, id):
+				c.Items = append(c.Items, id)
+				added++
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"added": added, "items_count": len(c.Items), "not_in_library": notIn})
+	case len(parts) == 4 && parts[2] == "items" && r.Method == "DELETE":
+		i := slices.Index(c.Items, strings.ToLower(parts[3]))
+		if i < 0 {
+			s.fail(w, 404, "not_found", "no such item in this collection")
+			return
+		}
+		c.Items = slices.Delete(c.Items, i, i+1)
+		w.WriteHeader(204)
 	default:
 		s.fail(w, 404, "not_found", "resource not found")
 	}
