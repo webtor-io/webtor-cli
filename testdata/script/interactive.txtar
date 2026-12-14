@@ -54,9 +54,22 @@ webtor library add 08ada5a7a6183aae1e09d831df6748d566095a10
 stdin toggles.txt
 ! webtor library
 stderr 'Library \(all, recent\):'
+stderr 'Library \(torrents, recent\):'
+stderr '\(no matching uploads in the library\)'
 stderr 'Library \(movies, recent\):'
 stderr 'Library \(movies, name\):'
 stderr 'Library \(movies, name, unwatched\):'
+
+# a server from before library sections lists items without a source: the
+# browser keeps the three old sections instead of asking for one it would
+# refuse
+env WEBTOR_BASE_URL=$WEBUI_OLD_URL
+webtor library add 08ada5a7a6183aae1e09d831df6748d566095a10
+stdin legacy_toggles.txt
+! webtor library
+stderr 'enter switches: all → movies → series\)'
+stderr 'Library \(movies, recent\):'
+! stderr 'type must be'
 env WEBTOR_BACKEND=direct WEBTOR_BASE_URL=$RESTAPI_URL WEBTOR_API_KEY=
 
 # bare `webtor` opens the top menu; profile renders as a screen (plain
@@ -124,8 +137,14 @@ q
 b
 -- toggles.txt --
 1
+1
+1
+1
 2
 3
+q
+-- legacy_toggles.txt --
+1
 q
 -- browse.txt --
 2

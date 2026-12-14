@@ -30,11 +30,18 @@ func libraryInteractive(ctx context.Context, cmd *cli.Command) error {
 	return err
 }
 
+// libraryTypes are the library's sections in the site's order: by source,
+// then by media.
+var libraryTypes = []webtor.LibraryType{
+	webtor.LibraryTypeAll, webtor.LibraryTypeTorrents, webtor.LibraryTypeUploads, webtor.LibraryTypeLinks,
+	webtor.LibraryTypeMovies, webtor.LibraryTypeSeries, webtor.LibraryTypeClips, webtor.LibraryTypeOther,
+}
+
 // libraryBrowse lists the library with section and sort toggles (mirroring
-// web-ui's Torrents/Movies/Series tabs and the API's sort orders); a picked
-// entry opens the shared resourceMenu. Esc goes back to the caller.
+// web-ui's library sections and the API's sort orders); a picked entry opens
+// the shared resourceMenu. Esc goes back to the caller.
 func libraryBrowse(ctx context.Context, cmd *cli.Command, c *webtor.Client) error {
-	types := []webtor.LibraryType{webtor.LibraryTypeAll, webtor.LibraryTypeMovies, webtor.LibraryTypeSeries}
+	types := libraryTypes
 	sortsFor := func(t webtor.LibraryType) []webtor.LibrarySort {
 		if t == webtor.LibraryTypeMovies || t == webtor.LibraryTypeSeries {
 			return []webtor.LibrarySort{webtor.LibrarySortRecent, webtor.LibrarySortName, webtor.LibrarySortYear}
@@ -62,9 +69,14 @@ func libraryBrowse(ctx context.Context, cmd *cli.Command, c *webtor.Client) erro
 			_, _ = fmt.Fprintln(os.Stderr, "the library is empty — `webtor add` something first")
 			return nil
 		}
+		if types[ti] == webtor.LibraryTypeAll && resp.Items[0].Source == "" {
+			// A server that predates library sections: it would refuse
+			// the new types with a 400.
+			types = []webtor.LibraryType{webtor.LibraryTypeAll, webtor.LibraryTypeMovies, webtor.LibraryTypeSeries}
+		}
 		items := []picker.Item{
-			{Label: fmt.Sprintf("[ show: %s ]", types[ti]), Detail: "enter switches: all → movies → series"},
-			{Label: fmt.Sprintf("[ sort: %s ]", sorts[si]), Detail: "enter switches: " + sortHint(sorts)},
+			{Label: fmt.Sprintf("[ show: %s ]", types[ti]), Detail: "enter switches: " + cycleHint(types)},
+			{Label: fmt.Sprintf("[ sort: %s ]", sorts[si]), Detail: "enter switches: " + cycleHint(sorts)},
 		}
 		toggles := 2
 		if len(watcheds) > 1 {
@@ -114,9 +126,9 @@ func libraryBrowse(ctx context.Context, cmd *cli.Command, c *webtor.Client) erro
 	}
 }
 
-func sortHint(sorts []webtor.LibrarySort) string {
-	parts := make([]string, len(sorts))
-	for i, x := range sorts {
+func cycleHint[T ~string](xs []T) string {
+	parts := make([]string, len(xs))
+	for i, x := range xs {
 		parts[i] = string(x)
 	}
 	return strings.Join(parts, " → ")
@@ -155,7 +167,7 @@ func libraryCmd() *cli.Command {
 				Name:  "ls",
 				Usage: "list the library",
 				Flags: []cli.Flag{
-					&cli.StringFlag{Name: "type", Value: "all", Usage: "all, movies or series"},
+					&cli.StringFlag{Name: "type", Value: "all", Usage: "all, torrents, uploads, links (by source) or movies, series, clips, other (by media)"},
 					&cli.StringFlag{Name: "sort", Value: "recent", Usage: "recent, name, year or rating (year/rating: movies/series only)"},
 					&cli.StringFlag{Name: "watched", Value: "all", Usage: "all, watched or unwatched (movies/series only)"},
 					&cli.IntFlag{Name: "limit", Usage: "page size (server default 100)"},
