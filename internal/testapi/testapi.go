@@ -116,7 +116,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.download(w, r)
 	case s.Mode == "webui" && strings.HasPrefix(p, "/library"):
 		s.libraryHandler(w, r)
-	case s.Mode == "webui" && !s.Legacy && (p == "/collections" || strings.HasPrefix(p, "/collections/")):
+	case s.Mode == "webui" && (p == "/collections" || strings.HasPrefix(p, "/collections/")):
+		if s.Legacy {
+			http.NotFound(w, r) // no route: gin's own plain-text 404
+			return
+		}
 		s.collectionsHandler(w, r)
 	case s.Mode == "webui" && strings.HasPrefix(p, "/vault"):
 		s.vault(w, r)
@@ -341,6 +345,10 @@ func (s *Server) libraryHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		delete(s.library, e.id)
+		// the server's FK cascades: out of the library, out of every collection
+		for _, c := range s.collections {
+			c.Items = slices.DeleteFunc(c.Items, func(id string) bool { return id == e.id })
+		}
 		w.WriteHeader(204)
 	case r.Method == "PATCH":
 		var req struct {
@@ -488,13 +496,16 @@ func (s *Server) collectionsHandler(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, 400, "bad_request", "resource_ids must hold 1 to 1000 ids")
 			return
 		}
-		added, notIn := 0, []string{}
+		// every id is checked before any goes in: a 400 changes nothing
 		for i, id := range body.ResourceIDs {
-			id = strings.ToLower(id)
-			if !hexIDRe.MatchString(id) {
+			if !hexIDRe.MatchString(strings.ToLower(id)) {
 				s.fail(w, 400, "bad_request", fmt.Sprintf("resource_ids[%d] is not a resource id", i))
 				return
 			}
+		}
+		added, notIn := 0, []string{}
+		for _, id := range body.ResourceIDs {
+			id = strings.ToLower(id)
 			switch {
 			case !s.library[id]:
 				if !slices.Contains(notIn, id) {

@@ -31,7 +31,9 @@ webtor library ls --type clips
 stdout '^a71016d624820000000000000000000000000001 .* clip\.mp4$'
 ! stdout '08ada5a7a6183aae1e09d831df6748d566095a10'
 
-# add from the arguments, the collection named in another case
+# add from the arguments, the collection named in another case; a pipe is
+# not read when the ids are in the arguments
+stdin notinlib.txt
 webtor collections add kids a71016d624820000000000000000000000000001
 stderr 'added 1 to Kids, now 1 item$'
 
@@ -57,6 +59,11 @@ stdout '08ada5a7a6183aae1e09d831df6748d566095a10'
 webtor-exit library ls --collection Nope
 stderr 'no collection "Nope"'
 stderr 'exit=5'
+# an empty one is unknown too, not the whole library
+webtor-exit library ls --collection ''
+stderr 'no collection ""'
+stderr 'exit=5'
+! stdout '08ada5a7a6183aae1e09d831df6748d566095a10'
 
 # ids not in the library: listed on stderr, exit 5; the others still go in
 stdin notinlib.txt
@@ -126,10 +133,34 @@ stdout '08ada5a7a6183aae1e09d831df6748d566095a10'
 webtor collections
 ! stdout 'Archive'
 
-# a server from before collections: no such endpoint, exit 5
+# a bad id refuses the whole request, as the server does: nothing goes in
+webtor-exit collections add Kids 08ada5a7a6183aae1e09d831df6748d566095a10 zz
+stderr 'resource_ids\[1\] is not a resource id'
+stderr 'exit=1'
+webtor collections
+stdout '^00000000-0000-4000-8000-000000000001 +0 '
+
+# taking an item out of the library takes it out of every collection, and
+# adding it back does not put it back
+webtor collections add Kids 08ada5a7a6183aae1e09d831df6748d566095a10
+webtor library rm 08ada5a7a6183aae1e09d831df6748d566095a10
+webtor collections
+stdout '^00000000-0000-4000-8000-000000000001 +0 '
+webtor library add 08ada5a7a6183aae1e09d831df6748d566095a10
+webtor library ls --collection Kids
+! stdout '08ada5a7a6183aae1e09d831df6748d566095a10'
+
+# a server from before collections has no such route: gin's plain-text 404,
+# said for what it is; exit 5
 env WEBTOR_BASE_URL=$WEBUI_OLD_URL
 webtor-exit collections
-stderr 'not_found'
+stderr 'this server has no collections'
+stderr 'exit=5'
+webtor-exit collections create Kids
+stderr 'this server has no collections'
+stderr 'exit=5'
+webtor-exit library ls --collection Kids
+stderr 'this server has no collections'
 stderr 'exit=5'
 
 -- notinlib.txt --
