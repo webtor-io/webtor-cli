@@ -168,6 +168,7 @@ func libraryCmd() *cli.Command {
 				Usage: "list the library",
 				Flags: []cli.Flag{
 					&cli.StringFlag{Name: "type", Value: "all", Usage: "all, torrents, uploads, links (by source) or movies, series, clips, other (by media)"},
+					&cli.StringFlag{Name: "collection", Usage: "only the items of this collection (id or name)"},
 					&cli.StringFlag{Name: "sort", Value: "recent", Usage: "recent, name, year or rating (year/rating: movies/series only)"},
 					&cli.StringFlag{Name: "watched", Value: "all", Usage: "all, watched or unwatched (movies/series only)"},
 					&cli.IntFlag{Name: "limit", Usage: "page size (server default 100)"},
@@ -178,13 +179,21 @@ func libraryCmd() *cli.Command {
 					if err != nil {
 						return err
 					}
-					resp, err := c.LibraryList(ctx, webtor.LibraryListOptions{
+					o := webtor.LibraryListOptions{
 						Type:    webtor.LibraryType(cmd.String("type")),
 						Sort:    webtor.LibrarySort(cmd.String("sort")),
 						Watched: webtor.LibraryWatched(cmd.String("watched")),
 						Limit:   cmd.Int("limit"),
 						Offset:  cmd.Int("offset"),
-					})
+					}
+					if cmd.IsSet("collection") {
+						col, err := resolveCollection(ctx, c, cmd.String("collection"))
+						if err != nil {
+							return err
+						}
+						o.Collection = col.ID
+					}
+					resp, err := c.LibraryList(ctx, o)
 					if err != nil {
 						return err
 					}

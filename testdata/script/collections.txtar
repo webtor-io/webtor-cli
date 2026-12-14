@@ -1,0 +1,137 @@
+# Collections against the web-ui dialect. The fake answers as the server
+# does: POST /collections is idempotent by name in any case, ids not in the
+# library come back in not_in_library, a second remove is a 404.
+env WEBTOR_BACKEND=webui WEBTOR_BASE_URL=$WEBUI_URL WEBTOR_API_KEY=$VALID_KEY
+
+# none yet: the header only
+webtor collections
+stdout '^ID +ITEMS +CREATED +NAME$'
+
+# create; again in another case returns the same one, name unchanged
+webtor collections create Kids
+stderr 'collection Kids: 00000000-0000-4000-8000-000000000001, 0 items'
+webtor collections create kids
+stderr 'collection Kids: 00000000-0000-4000-8000-000000000001, 0 items'
+webtor --json collections create Family
+stdout '"id": "00000000-0000-4000-8000-000000000002"'
+webtor collections ls
+stdout '^00000000-0000-4000-8000-000000000002 +0 +2026-12-12 +Family$'
+stdout '^00000000-0000-4000-8000-000000000001 +0 +2026-12-12 +Kids$'
+! stdout 'kids'
+webtor-exit collections create Kids extra
+stderr 'usage: collections create <name>'
+stderr 'exit=2'
+
+# the library: a film and a clip (a link)
+webtor library add 08ada5a7a6183aae1e09d831df6748d566095a10
+webtor library add a71016d624820000000000000000000000000001
+
+# --type clips lists only the clip
+webtor library ls --type clips
+stdout '^a71016d624820000000000000000000000000001 .* clip\.mp4$'
+! stdout '08ada5a7a6183aae1e09d831df6748d566095a10'
+
+# add from the arguments, the collection named in another case
+webtor collections add kids a71016d624820000000000000000000000000001
+stderr 'added 1 to Kids, now 1 item$'
+
+# add from stdin: the recipe, `library ls` output piped as is (its header
+# line is skipped)
+webtor library ls --type movies --limit 1000
+stdout '^RESOURCE'
+stdin stdout
+webtor collections add Kids
+stderr 'added 1 to Kids, now 2 items'
+webtor library ls --type movies --limit 1000
+stdin stdout
+webtor collections add Kids
+stderr 'added 0 to Kids, now 2 items'
+
+# --collection by name narrows any type
+webtor library ls --collection kids --type clips
+stdout 'clip\.mp4'
+! stdout '08ada5a7a6183aae1e09d831df6748d566095a10'
+webtor library ls --collection Kids
+stdout 'clip\.mp4'
+stdout '08ada5a7a6183aae1e09d831df6748d566095a10'
+webtor-exit library ls --collection Nope
+stderr 'no collection "Nope"'
+stderr 'exit=5'
+
+# ids not in the library: listed on stderr, exit 5; the others still go in
+stdin notinlib.txt
+webtor-exit collections add Family
+stderr 'not in the library: 1111111111111111111111111111111111111111'
+stderr 'added 1 to Family, now 1 item'
+stderr '1 of the ids are not in the library'
+stderr 'exit=5'
+
+# an unknown name: exit 5 and the hint; add never creates the collection
+webtor-exit collections add Nope 08ada5a7a6183aae1e09d831df6748d566095a10
+stderr 'no collection "Nope" — make one with: webtor collections create "Nope"'
+stderr 'exit=5'
+webtor collections
+! stdout 'Nope'
+
+# nothing to add (stdin is empty): a usage error before any request
+webtor-exit collections add Kids
+stderr 'no ids to add'
+stderr 'exit=2'
+webtor-exit collections add
+stderr 'usage: collections add <collection>'
+stderr 'exit=2'
+
+# rename
+webtor-exit collections rename Family
+stderr 'usage: collections rename <collection> <new-name>'
+stderr 'exit=2'
+webtor collections rename Family Archive
+stderr 'renamed to Archive'
+webtor collections
+stdout ' Archive$'
+! stdout 'Family'
+
+# remove takes items out of the collection only; one not in it is reported,
+# exit 5, and the others are still taken out
+webtor-exit collections remove Kids
+stderr 'usage: collections remove <collection> <id>...'
+stderr 'exit=2'
+webtor collections remove Kids 08ada5a7a6183aae1e09d831df6748d566095a10
+stderr 'removed 1 from Kids'
+webtor library ls
+stdout '08ada5a7a6183aae1e09d831df6748d566095a10'
+webtor-exit collections remove Kids 08ada5a7a6183aae1e09d831df6748d566095a10 a71016d624820000000000000000000000000001
+stderr 'not in Kids: 08ada5a7a6183aae1e09d831df6748d566095a10'
+stderr '1 of 2 ids were not in Kids'
+stderr 'exit=5'
+webtor collections
+stdout '^00000000-0000-4000-8000-000000000001 +0 '
+
+# delete takes exactly one argument: `delete Kids <id>` deletes nothing
+webtor-exit collections delete Kids a71016d624820000000000000000000000000001
+stderr 'usage: collections delete <collection>'
+stderr 'exit=2'
+# and there is no rm to mistake for remove
+webtor-exit collections rm Kids a71016d624820000000000000000000000000001
+stderr 'unexpected argument "rm"'
+stderr 'exit=2'
+webtor collections
+stdout ' Kids$'
+
+# delete: the items stay in the library
+webtor collections delete Archive
+stderr 'deleted Archive; the library keeps its 1 item'
+webtor library ls
+stdout '08ada5a7a6183aae1e09d831df6748d566095a10'
+webtor collections
+! stdout 'Archive'
+
+# a server from before collections: no such endpoint, exit 5
+env WEBTOR_BASE_URL=$WEBUI_OLD_URL
+webtor-exit collections
+stderr 'not_found'
+stderr 'exit=5'
+
+-- notinlib.txt --
+08ada5a7a6183aae1e09d831df6748d566095a10
+1111111111111111111111111111111111111111

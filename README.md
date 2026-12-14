@@ -97,7 +97,8 @@ only read when `WEBTOR_BACKEND` is set, and never override file contexts.
 | `download` | whole torrent / directories file-by-file with the torrent's layout preserved; single files by id/index/path; resume; `--stdout` |
 | `export`, `url` | resolve the short-lived export URLs / print the download URL |
 | `play` | stream into a media player (`--player vlc` default, mpv/iina work too); picks the biggest video automatically, accepts a raw magnet |
-| `library ls/add/rm/rename` | the account library (webtor.io accounts); `ls` takes `--type`, `--sort` (incl. year/rating), `--watched`; bare `webtor library` on a terminal opens an interactive browser |
+| `library ls/add/rm/rename` | the account library (webtor.io accounts); `ls` takes `--type` (`all`, `torrents`, `uploads`, `links` by source; `movies`, `series`, `clips`, `other` by media), `--collection`, `--sort` (incl. year/rating), `--watched`; bare `webtor library` on a terminal opens an interactive browser |
+| `collections [ls]/create/rename/delete/add/remove` | named sets of library items (webtor.io accounts), see below |
 | `vault status/pledge/unpledge` | long-term storage; `pledge --wait` polls to completion; bare `webtor vault` on a terminal browses pledges interactively |
 | `scan [DIR]` | list local `.torrent` files like the library (default: the download folder); interactive pick adds to the store and opens the action menu |
 | `profile` | account profile |
@@ -112,7 +113,9 @@ in multi-select, **Esc goes one screen back, Ctrl-C quits**. Bare `webtor` opens
 play, browse the file tree (Enter descends, Esc ascends; a torrent's
 single wrapper folder is skipped), download, library and vault actions in
 one place; the same menu serves entries picked in the library and vault
-browsers. The library browser has section (all / movies / series),
+browsers. The library browser has section (all / torrents / uploads /
+links / movies / series / clips / other; all / movies / series on a
+server from before library sections),
 sort (recent / name, plus year and rating for movies/series) and
 watched-filter (all / unwatched / watched) toggles, mirroring the web-ui
 tabs. `play` asks which file when a
@@ -130,6 +133,29 @@ downloads persist across sessions (running ones are parked as paused on
 exit) and resume from the bytes on disk. `download -i` picks files from the list. Piped answers fall back to a numbered prompt (`b` = back,
 `q` = quit); `WEBTOR_PLAIN_PICKER=1` forces it. Aliases: `dl` = download,
 `p` = play, `lib` = library, `v` = vault, `i` = info, `u` = url.
+
+**Collections** are private, flat, named sets of library items; an item may
+be in any number of them. A `<collection>` is its id or its name (an exact
+match first, then in any case); an unknown one exits with `5`, and nothing
+creates a collection but `create`.
+
+```
+webtor collections                                  # ID  ITEMS  CREATED  NAME
+webtor collections create Kids                      # an existing name, in any case, is returned as is
+webtor collections add Kids 08ada5a7a6183aae1e09d831df6748d566095a10
+webtor library ls --type movies --limit 1000 | webtor collections add Kids
+webtor library ls --collection Kids
+webtor collections remove Kids 08ada5a7a6183aae1e09d831df6748d566095a10   # stays in the library
+webtor collections rename Kids Family
+webtor collections delete Family                    # its items stay in the library
+```
+
+`add` without ids reads stdin: the first field of each line that is 40 hex,
+so `library ls` output pipes in as is, sent 1000 at a time. `library ls`
+lists one page (100 by default, `--limit` up to 1000, then `--offset`). Ids
+that are not in the library are listed on stderr and exit with `5`; so does
+`remove` for an id that is not in the collection. `delete` takes exactly one
+argument (there is no `rm`: next to `remove` it would be a trap).
 
 Every command takes `--json` for machine output; errors then mirror the API's
 `{"error":{"code","message"}}` envelope on stderr. Exit codes: `2` usage,

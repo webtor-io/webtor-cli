@@ -45,6 +45,7 @@ func Root() *cli.Command {
 			urlCmd(),
 			playCmd(),
 			libraryCmd(),
+			collectionsCmd(),
 			vaultCmd(),
 			scanCmd(),
 			profileCmd(),
