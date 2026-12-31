@@ -8,7 +8,7 @@ webtor play 08ada5a7a6183aae1e09d831df6748d566095a10 --player true
 stderr 'launched true: Sintel/Sintel.mkv'
 
 # explicit content id
-webtor --json play 08ada5a7a6183aae1e09d831df6748d566095a10 aaa --player true
+webtor --json play 08ada5a7a6183aae1e09d831df6748d566095a10 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --player true
 stdout '"player": "true"'
 stdout '"url"'
 
@@ -34,8 +34,8 @@ stdout 'line3'
 
 # piped id + explicit content for url too
 stdin hash.txt
-webtor url aaa
-stdout '/dl/aaa'
+webtor url 0
+stdout '/dl/0'
 
 # ls composes in pipelines too
 stdin hash.txt

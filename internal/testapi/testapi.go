@@ -184,10 +184,12 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	// Listing sizes match what /dl actually serves — the CLI's resume and
 	// already-complete checks compare local files against them.
 	_, _ = fmt.Fprintf(w, `{"id":"root","path":"/","type":"directory","size":%d,"items":[
-		{"id":"aaa","name":"Sintel.mkv","path":"/Sintel/Sintel.mkv","type":"file","size":%d,"media_format":"video","mime_type":"video/x-matroska","ext":"mkv","index":0},
-		{"id":"bbb","name":"poster.jpg","path":"/Sintel/poster.jpg","type":"file","size":%d,"media_format":"image","index":1}],"items_count":2}`,
+		{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Sintel.mkv","path":"/Sintel/Sintel.mkv","type":"file","size":%d,"media_format":"video","mime_type":"video/x-matroska","ext":"mkv","index":0},
+		{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"poster.jpg","path":"/Sintel/poster.jpg","type":"file","size":%d,"media_format":"image","index":1}],"items_count":2}`,
 		2*len(FileBytes), len(FileBytes), len(FileBytes))
 }
+
+var contentIDRe = regexp.MustCompile(`^([0-9a-f]{40}|[0-9]+)$`)
 
 func (s *Server) export(w http.ResponseWriter, r *http.Request, cid string) {
 	base := "http://" + r.Host
@@ -199,15 +201,21 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request, cid string) {
 	}
 	var src map[string]any
 	switch cid {
-	case "aaa", "0":
-		src = map[string]any{"id": "aaa", "name": "Sintel.mkv", "path": "/Sintel/Sintel.mkv",
+	case "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "0":
+		src = map[string]any{"id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "Sintel.mkv", "path": "/Sintel/Sintel.mkv",
 			"type": "file", "size": len(FileBytes), "media_format": "video"}
-	case "bbb", "1":
-		src = map[string]any{"id": "bbb", "name": "poster.jpg", "path": "/Sintel/poster.jpg",
+	case "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "1":
+		src = map[string]any{"id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "name": "poster.jpg", "path": "/Sintel/poster.jpg",
 			"type": "file", "size": len(FileBytes), "media_format": "image"}
 	case "root":
 		src = map[string]any{"id": "root", "name": "Sintel", "path": "/", "type": "directory", "size": len(FileBytes)}
 	default:
+		// As rest-api: only a 40-hex id or a file index is looked up, any
+		// other content id (a file name, say) is a 400, not a 404.
+		if !contentIDRe.MatchString(cid) {
+			s.fail(w, 400, "bad_request", "failed to parse content id "+cid)
+			return
+		}
 		s.fail(w, 404, "not_found", "content not found")
 		return
 	}

@@ -25,12 +25,12 @@ stderr 'already complete'
 
 # a partial file resumes from its size and ends byte-identical
 cp partial.bin part/Sintel.mkv
-webtor download 08ada5a7a6183aae1e09d831df6748d566095a10 aaa -o part/
+webtor download 08ada5a7a6183aae1e09d831df6748d566095a10 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -o part/
 stderr 'resuming at'
 cmp part/Sintel.mkv full.bin
 
 # a single explicit file lands under its own name (wget-like)
-webtor -q download 08ada5a7a6183aae1e09d831df6748d566095a10 aaa -o single/
+webtor -q download 08ada5a7a6183aae1e09d831df6748d566095a10 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -o single/
 cmp single/Sintel.mkv full.bin
 ! exists single/Sintel
 
@@ -48,19 +48,25 @@ cmp bypath/Sintel.mkv full.bin
 
 # JSON report
 rm out/Sintel/Sintel.mkv
-webtor --json download 08ada5a7a6183aae1e09d831df6748d566095a10 aaa -o json/
+webtor --json download 08ada5a7a6183aae1e09d831df6748d566095a10 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -o json/
 stdout '"bytes": 18'
 
 # export: table of URLs plus the cache hint
-webtor export 08ada5a7a6183aae1e09d831df6748d566095a10 aaa
+webtor export 08ada5a7a6183aae1e09d831df6748d566095a10 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 stdout 'download'
-stdout '/dl/aaa'
+stdout '/dl/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 stderr 'content is cached'
 
 # url prints exactly the download URL
-webtor url 08ada5a7a6183aae1e09d831df6748d566095a10 aaa
-stdout '/dl/aaa'
+webtor url 08ada5a7a6183aae1e09d831df6748d566095a10 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+stdout '/dl/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 ! stdout 'hls'
+
+# a bare file name, without the torrent's folder: the API takes ids only
+webtor url 08ada5a7a6183aae1e09d831df6748d566095a10 poster.jpg
+stdout '/dl/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+webtor -q download 08ada5a7a6183aae1e09d831df6748d566095a10 poster.jpg -o bare/
+exists bare/poster.jpg
 
 # unknown content
 ! webtor download 08ada5a7a6183aae1e09d831df6748d566095a10 nope
@@ -79,7 +85,7 @@ cmp filtered/Sintel/poster.jpg full.bin
 ! exists filtered/Sintel/Sintel.mkv
 
 # the dl alias works
-webtor -q dl 08ada5a7a6183aae1e09d831df6748d566095a10 aaa -o alias/
+webtor -q dl 08ada5a7a6183aae1e09d831df6748d566095a10 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -o alias/
 cmp alias/Sintel.mkv full.bin
 
 -- part/keep.txt --

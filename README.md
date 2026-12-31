@@ -94,7 +94,7 @@ only read when `WEBTOR_BACKEND` is set, and never override file contexts.
 | `auth login` / `status` / `logout` | device-flow login, account info |
 | `add` | store a magnet / infohash / `.torrent` / stdin |
 | `info`, `ls` | inspect a stored torrent (`--tree`, `--all`, `--json`) |
-| `download` | whole torrent / directories file-by-file with the torrent's layout preserved; single files by id/index/path; resume; `--stdout` |
+| `download` | whole torrent / directories file-by-file with the torrent's layout preserved; single files by id/index/path, or by name when only one has it; resume; `--stdout` |
 | `export`, `url` | resolve the short-lived export URLs / print the download URL |
 | `play` | stream into a media player (`--player vlc` default, mpv/iina work too); picks the biggest video automatically, accepts a raw magnet |
 | `library ls/add/rm/rename` | the account library (webtor.io accounts); `ls` takes `--type` (`all`, `torrents`, `uploads`, `links` by source; `movies`, `series`, `clips`, `other` by media), `--collection`, `--sort` (incl. year/rating), `--watched`; bare `webtor library` on a terminal opens an interactive browser |
