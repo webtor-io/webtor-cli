@@ -164,6 +164,22 @@ backend, `7` rate-limited/timeout, `8` private torrent this account cannot
 use. Private (BEP 27) torrents play only for the account that added them with
 its own tracker; their export links work for up to 24 h.
 
+## AI agents
+
+[`skills/webtor`](skills/webtor/SKILL.md) teaches Claude Code, Codex and other
+agents that read `SKILL.md` to use this CLI: add your torrent, get a link,
+download or play a file, sort the library, keep things in Vault. Install and
+log in to `webtor` first, then add the skill:
+
+```console
+$ npx skills add webtor-io/webtor-cli
+```
+
+Or copy the `skills/webtor` folder into `~/.claude/skills/` (Claude Code) or
+`~/.agents/skills/` (Codex).
+
+## API
+
 Built on [`api-sdk-go`](https://github.com/webtor-io/api-sdk-go); the API
 reference lives at <https://api.webtor.io/v1/docs/index.html>.
 
