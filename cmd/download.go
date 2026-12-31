@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -136,15 +138,15 @@ func matchesAny(path string, prefixes []string) bool {
 }
 
 // resolveContent turns a CLI content argument — a listing id, a numeric file
-// index, or a path inside the torrent — into the matching item. When the
-// resolution itself required a download-type export (the direct-id branch),
-// that ExportResponse is returned too, so callers that need a URL can reuse
-// it instead of paying for a second export.
+// index, a path inside the torrent, or a name only one item has — into the
+// matching item. When the resolution itself required a download-type export
+// (the direct-id branch), that ExportResponse is returned too, so callers that
+// need a URL can reuse it instead of paying for a second export.
 func resolveContent(ctx context.Context, c *webtor.Client, rid, arg string) (*webtor.ListItem, *webtor.ExportResponse, error) {
-	if !strings.Contains(arg, "/") {
-		// Try it as a direct content id (listing id or numeric index): the
-		// export endpoint accepts both. Confirm existence via export of the
-		// download type only.
+	if _, nerr := strconv.Atoi(arg); nerr == nil || hexIDRe.MatchString(arg) {
+		// A direct content id (listing id or numeric index): the export
+		// endpoint accepts both, and answers 400 to anything else. Confirm
+		// existence via export of the download type only.
 		resp, err := c.Export(ctx, rid, arg, webtor.ExportOptions{Types: []webtor.ExportType{webtor.ExportTypeDownload}})
 		if err == nil {
 			item := resp.Source
@@ -154,8 +156,9 @@ func resolveContent(ctx context.Context, c *webtor.Client, rid, arg string) (*we
 			return nil, nil, err
 		}
 	}
-	// Fall back to a path lookup over the flat listing.
+	// Fall back to a lookup over the flat listing: by path, then by name.
 	want := "/" + strings.Trim(arg, "/")
+	var named []webtor.ListItem
 	for it, err := range c.ListAll(ctx, rid, webtor.ListOptions{Output: webtor.ListOutputFlat}) {
 		if err != nil {
 			return nil, nil, err
@@ -167,6 +170,17 @@ func resolveContent(ctx context.Context, c *webtor.Client, rid, arg string) (*we
 		if strings.HasPrefix(it.Path, want+"/") {
 			return &webtor.ListItem{ID: want, Path: want, Type: webtor.ListTypeDirectory}, nil, nil
 		}
+		// An argument with a slash is a path and never matches by name.
+		if path.Base(it.Path) == arg {
+			named = append(named, it)
+		}
+	}
+	switch len(named) {
+	case 0:
+	case 1:
+		return &named[0], nil, nil
+	default:
+		return nil, nil, exitcode.Usagef("%d items are named %q in this torrent: pass the path or the id (see `webtor ls %s`)", len(named), arg, rid)
 	}
 	return nil, nil, exitcode.Usagef("no file or directory %q in this torrent (try `webtor ls %s`)", arg, rid)
 }
